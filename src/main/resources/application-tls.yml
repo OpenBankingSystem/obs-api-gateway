@@ -1,0 +1,15 @@
+server:
+  port: ${GATEWAY_PORT:8443}
+  ssl:
+    enabled: true
+    bundle: gateway-server
+spring:
+  ssl:
+    bundle:
+      pem:
+        gateway-server:
+          keystore:
+            certificate: ${GATEWAY_TLS_CERTIFICATE:.local/tls/server.crt}
+            private-key: ${GATEWAY_TLS_PRIVATE_KEY:.local/tls/server.key}
+          options:
+            enabled-protocols: TLSv1.3

@@ -1,0 +1,19 @@
+spring:
+  ssl:
+    bundle:
+      pem:
+        gateway-upstream:
+          options:
+            enabled-protocols: TLSv1.3
+          keystore:
+            certificate: ${GATEWAY_UPSTREAM_TLS_CERTIFICATE}
+            private-key: ${GATEWAY_UPSTREAM_TLS_PRIVATE_KEY}
+          truststore:
+            certificate: ${GATEWAY_UPSTREAM_TLS_CA}
+  cloud:
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            ssl:
+              ssl-bundle: gateway-upstream

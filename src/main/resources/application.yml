@@ -1,0 +1,96 @@
+spring:
+  application:
+    name: obs-api-gateway
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  cloud:
+    gateway:
+      server:
+        webflux:
+          discovery:
+            locator:
+              enabled: false
+          forwarded:
+            enabled: false
+          x-forwarded:
+            enabled: false
+          httpserver:
+            customizer-enabled: false
+            wiretap: false
+          httpclient:
+            connect-timeout: 3000
+            response-timeout: 20s
+            wiretap: false
+            pool:
+              type: fixed
+              max-connections: 200
+              acquire-timeout: 3000
+              max-idle-time: 30s
+              max-life-time: 5m
+          metrics:
+            enabled: true
+            path-tags:
+              enabled: false
+          default-filters:
+            - name: DedupeResponseHeader
+              args:
+                name: Access-Control-Allow-Origin Access-Control-Allow-Credentials
+                strategy: RETAIN_FIRST
+server:
+  address: ${GATEWAY_ADDRESS:127.0.0.1}
+  port: ${GATEWAY_PORT:8088}
+  shutdown: graceful
+  forward-headers-strategy: none
+  max-http-request-header-size: 16KB
+  netty:
+    connection-timeout: 10s
+management:
+  server:
+    address: ${GATEWAY_MANAGEMENT_ADDRESS:127.0.0.1}
+    port: ${GATEWAY_MANAGEMENT_PORT:9088}
+    ssl:
+      enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+gateway:
+  audience: ${GATEWAY_AUDIENCE:client}
+  max-request-size: ${GATEWAY_MAX_REQUEST_SIZE:12MB}
+  cors:
+    allowed-origins: ${GATEWAY_ALLOWED_ORIGINS:}
+  upstreams:
+    auth: ${GATEWAY_AUTH_URI:http://127.0.0.1:18080}
+    corporate: ${GATEWAY_CORPORATE_URI:http://127.0.0.1:18082}
+    profile: ${GATEWAY_PROFILE_URI:http://127.0.0.1:18083}
+    onboarding: ${GATEWAY_ONBOARDING_URI:http://127.0.0.1:18087}
+    loan: ${GATEWAY_LOAN_URI:https://localhost:18098}
+    account: ${GATEWAY_ACCOUNT_URI:http://127.0.0.1:18088}
+    cards: ${GATEWAY_CARDS_URI:https://localhost:18096}
+    payroll: ${GATEWAY_PAYROLL_URI:https://localhost:18097}
+    payment: ${GATEWAY_PAYMENT_URI:http://127.0.0.1:18089}
+    statement: ${GATEWAY_STATEMENT_URI:http://127.0.0.1:18100}
+    currency-exchange: ${GATEWAY_CURRENCY_EXCHANGE_URI:http://127.0.0.1:18101}
+    deposit: ${GATEWAY_DEPOSIT_URI:http://127.0.0.1:18106}
+    budget: ${GATEWAY_BUDGET_URI:http://127.0.0.1:18107}
+    acquiring: ${GATEWAY_ACQUIRING_URI:http://127.0.0.1:18108}
+    template: ${GATEWAY_TEMPLATE_URI:http://127.0.0.1:18102}
+    esign: ${GATEWAY_ESIGN_URI:http://127.0.0.1:18090}
+    signature-matrix: ${GATEWAY_SIGNATURE_MATRIX_URI:http://127.0.0.1:18091}
+    ticket: ${GATEWAY_TICKET_URI:http://127.0.0.1:18092}
+    realtime: ${GATEWAY_REALTIME_URI:http://127.0.0.1:18093}
+    backoffice-auth: ${GATEWAY_BACKOFFICE_AUTH_URI:http://127.0.0.1:18094}
+    backoffice: ${GATEWAY_BACKOFFICE_URI:http://127.0.0.1:18095}
+
+---
+# Require explicit opt-out for loopback HTTP or an Istio-terminated connection.
+spring:
+  config:
+    activate:
+      on-profile: "!local & !mesh & !dev-stack"
+    import: classpath:application-tls.yml

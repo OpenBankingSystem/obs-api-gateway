@@ -1,0 +1,14 @@
+**
+!obs-tls/
+!obs-tls/pom.xml
+!obs-tls/src/
+!obs-tls/src/**
+!obs-api-gateway/
+!obs-api-gateway/pom.xml
+!obs-api-gateway/src/
+!obs-api-gateway/src/**
+**/target/
+**/.git/
+**/.env*
+**/*.key
+**/*.pem

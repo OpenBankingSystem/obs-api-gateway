@@ -1,0 +1,14 @@
+.git
+.idea
+.vscode
+.local
+.env
+.env.*
+target
+*.log
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+.DS_Store

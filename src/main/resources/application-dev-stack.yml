@@ -1,0 +1,15 @@
+spring:
+  ssl:
+    bundle:
+      pem:
+        gateway-server:
+          keystore:
+            certificate: ${GATEWAY_TLS_CERTIFICATE:../obs-dev-stack/.local/tls/gateway.crt}
+            private-key: ${GATEWAY_TLS_PRIVATE_KEY:../obs-dev-stack/.local/tls/gateway.key}
+          options:
+            enabled-protocols: TLSv1.3
+server:
+  port: ${GATEWAY_PORT:18443}
+  ssl:
+    enabled: true
+    bundle: gateway-server
