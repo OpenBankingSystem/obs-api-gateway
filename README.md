@@ -1,6 +1,6 @@
 # OBS API Gateway
 
-Spring Cloud Gateway Server WebFlux для клієнтських OBS API. Java 25, Spring Boot 4.0.8, Spring Cloud 2025.1.3. Застосунок не має власної БД й використовує спільний модуль `obs-tls`. Gateway зберігає URI, Bearer токени, cookies, CSRF та idempotency headers; авторизацію виконують downstream сервіси.
+Spring Cloud Gateway Server WebFlux для клієнтських OBS API. Java 25, Spring Boot 4.0.11, Spring Cloud 2025.1.3. Застосунок не має власної БД й використовує спільний модуль `obs-tls`. Gateway зберігає URI, Bearer токени, cookies, CSRF та idempotency headers; авторизацію виконують downstream сервіси.
 
 ## Архітектура DDD
 
@@ -19,7 +19,8 @@ ua.obs.gateway
 │   ├── config      # Spring wiring, properties, CORS, адаптер UpstreamDirectory
 │   └── gateway     # Spring Cloud Gateway routes та вихідні HTTP headers
 └── web
-    ├── filter      # Вхідні headers, request id, обмеження тіла запиту
+    ├── filter      # Вхідні headers, request id, обмеження частоти й тіла запиту
+    ├── limit       # RequestLimiter: ліміти на адресу клієнта
     └── error       # Перетворення транспортних помилок на JSON
 ```
 
@@ -72,7 +73,7 @@ curl http://127.0.0.1:9088/actuator/health
 | `/api/{web,mobile}/v1/users/me/**` | `http://127.0.0.1:18083` | `GATEWAY_PROFILE_URI` |
 | `/api/public/v1/account-opening/**` | `http://127.0.0.1:18087` | `GATEWAY_ONBOARDING_URI` |
 | `/api/v1/accounts/**`, `/api/v1/account-policy/**` | `http://127.0.0.1:18088` | `GATEWAY_ACCOUNT_URI` |
-| `/api/v1/cards`, `/api/v1/cards/issue`, `/api/v1/cards/{cardId}`, `/api/v1/cards/{cardId}/commands[/{commandId}]`, `/api/v1/stored-cards[/{token}]` | `https://localhost:18096` | `GATEWAY_CARDS_URI` |
+| `/api/v1/cards`, `/api/v1/cards/issue`, `/api/v1/cards/{cardId}`, `/api/v1/cards/{cardId}/commands[/{commandId}]`, `GET`/`HEAD /api/v1/stored-cards[/{token}]`, `DELETE /api/v1/stored-cards/{token}` | `https://localhost:18096` | `GATEWAY_CARDS_URI` |
 | `/api/v1/payroll/projects`, `/api/v1/payroll/projects/{projectId}` та `employees`, `time-entries`, `reports`, `runs`, `documents` цього проєкту | `https://localhost:18097` | `GATEWAY_PAYROLL_URI` |
 | `/api/v1/payments/**` | `http://127.0.0.1:18089` | `GATEWAY_PAYMENT_URI` |
 | `/api/v1/statements/accounts/{accountId}/statement`, `…/statement/operations`, `…/statement.csv`, `/api/v1/statements/companies/summary`, `…/companies/operations` | `http://127.0.0.1:18100` | `GATEWAY_STATEMENT_URI` |
@@ -99,7 +100,9 @@ SPRING_PROFILES_ACTIVE=dev-stack GATEWAY_PORT=18443 \
 
 Профіль використовує `../obs-dev-stack/.local/tls/gateway.crt` і `gateway.key`; перед запуском виконайте `scripts/dev.py init` у стенді. Його CA знаходиться в `../obs-dev-stack/.local/tls/ca.crt`.
 
-Card Management публікує лише перелічені клієнтські endpoints. `/internal/v1/**`, `/bank/v1/**`, `/vault/v1/**` та дочірні `resolve`, `confirm`, `rotate` для stored cards не маршрутизуються. Картковий upstream типово HTTPS; активуйте `upstream-tls` із `GATEWAY_UPSTREAM_TLS_CA`, `GATEWAY_UPSTREAM_TLS_CERTIFICATE` та `GATEWAY_UPSTREAM_TLS_PRIVATE_KEY` для довіри до приватного CA. Gateway workload не потребує машинних карткових allowlists: клієнтські маршрути авторизують Bearer token.
+Спільний gateway обслуговує перегляд маскованих реквізитів та відкликання токена без тіла запиту. `POST /api/v1/stored-cards` не має маршруту в жодному профілі. Спроба реєстрації отримує HTTP 404 до буферизації тіла у фільтрі gateway, а передавання тіла разом із дозволеними методами для `stored-cards` дає 413. Перед оновленням переведіть клієнтів, які зберігали PAN, на ізольовану точку токенізації. Перевірте, що вони не надсилають PAN на спільний ingress, а журнали та трасування не записують тіла. Сама відмова в маршрутизації не підтверджує вихід gateway за межі PCI DSS.
+
+Маршрути `/internal/v1/**`, `/bank/v1/**`, `/vault/v1/**` та дочірні `resolve`, `confirm`, `rotate` для stored cards не публікуються. Картковий upstream типово використовує HTTPS. Активуйте `upstream-tls` із `GATEWAY_UPSTREAM_TLS_CA`, `GATEWAY_UPSTREAM_TLS_CERTIFICATE` та `GATEWAY_UPSTREAM_TLS_PRIVATE_KEY` для довіри до приватного CA. Gateway не потребує машинних карткових прав, оскільки клієнтські маршрути авторизують Bearer token.
 
 Payroll публікує клієнтські API проєктів за явним переліком дочірніх ресурсів. `/crm/v1/**`, `/internal/v1/**` та банківські маршрути зарплатного сервісу залишаються поза Gateway. Для приватного CA payroll upstream застосовується той самий `upstream-tls`; Bearer токен і multipart документи передаються без зміни path.
 
@@ -110,9 +113,13 @@ Payroll публікує клієнтські API проєктів за явни
 ## Налаштування й інтеграція
 
 - `GATEWAY_MAX_REQUEST_SIZE=12MB` обмежує тіло запиту, включно з chunked. Gateway буферизує вхідне тіло в межах ліміту; відповіді й WebSocket трафік передаються потоково. Великі uploads потребують свідомого збільшення ліміту й розрахунку памʼяті на одночасні запити.
+- **Обмеження частоти.** На одну адресу клієнта (для IPv6 — на `/64`) за хвилину: `GATEWAY_RATE_LIMIT_GENERAL=1200` звичайних запитів, `GATEWAY_RATE_LIMIT_SIGN_IN=300` запитів без сесії (`/api/auth/**`, `/api/public/**`, вхід працівників), `GATEWAY_RATE_LIMIT_MERCHANT=6000` запитів серверів магазинів. Понад ліміт — `429 RATE_LIMITED` і `Retry-After`; тіло не читається, сервіс не викликається.
+  - Лічильники живуть у пам’яті процесу: кілька екземплярів разом пропускають суму своїх лімітів. Точні ліміти входу й SMS мають Auth та Onboarding у своїх БД.
+  - **Якщо перед gateway є проксі, спершу задайте `GATEWAY_TRUSTED_PROXY_CIDRS`.** Інакше всі клієнти мають одну адресу й один ліміт на всіх. Про таку ситуацію gateway один раз попереджає в журналі.
+  - Великий офіс за однією адресою може потребувати вищого ліміту. Атаку з багатьох адрес має зупиняти захист від DDoS перед gateway.
 - `GATEWAY_ALLOWED_ORIGINS` — явний список origin через кому для CORS, наприклад `https://localhost:5173`. За замовчуванням список порожній; браузерний клієнт може працювати з тим самим origin. Auth додатково використовує CSRF і SameSite cookies.
-- Gateway видаляє вхідні `Forwarded`/`X-Forwarded-*` та формує forwarding headers з безпосереднього socket peer. Довіри до ingress proxy тут немає: якщо перед gateway стоїть балансувальник, він буде визначений як клієнт.
-- Поточний клієнтський Auth читає `HttpServletRequest.getRemoteAddr()` і бачить адресу gateway. Реальну IP можна відновити лише після безпечного налаштування довіри до gateway у downstream та обмеження прямого доступу приватною мережею. Backoffice Auth і Backoffice Service мають однаково налаштовувати `BACKOFFICE_TRUSTED_PROXY_CIDRS` на адресу gateway; залишайте в них `server.forward-headers-strategy=none`.
+- Gateway видаляє вхідні `Forwarded`/`X-Forwarded-*` і передає далі рівно одну адресу клієнта в `X-Forwarded-For`. Типово це безпосередній socket peer. Якщо перед gateway стоїть nginx або балансувальник, вкажіть його IP чи CIDR у `GATEWAY_TRUSTED_PROXY_CIDRS`. Такий проксі має дописувати адресу, яку бачить сам (`$proxy_add_x_forwarded_for`). Ланцюжок читається справа до першої недовіреної адреси. Запит від довіреного проксі без коректного `X-Forwarded-For` отримує 400.
+- Клієнтський Auth приймає адресу з `X-Forwarded-For` лише від адрес у `AUTH_TRUSTED_PROXY_CIDRS`. Вкажіть там адресу gateway й обмежте прямий доступ до Auth приватною мережею. **Без цього всі клієнти мають спільну адресу gateway в лімітах входу, антифроді та аудиті.** Backoffice Auth і Backoffice Service так само потребують адреси gateway в `BACKOFFICE_TRUSTED_PROXY_CIDRS`; залишайте в них `server.forward-headers-strategy=none`.
 - Auth використовує `__Host-obs-xsrf` на `/` і `__Secure-obs-refresh` на `/api/auth`. Gateway зберігає `Set-Cookie`; frontend отримує CSRF token через `/api/auth/csrf` і передає названий у відповіді header для змінювальних Auth запитів.
 - Realtime `/ws` використовує native WebSocket, one-use connection ticket та `Sec-WebSocket-Protocol`. Ticket запитується через `/api/client/v1/realtime/connection-ticket` із Bearer token та `Origin`. WebSocket URI автоматично похідний від realtime HTTP(S) upstream.
 - У режимі `jwt` Ticket Service очікує UUID `sub`, audience `obs-ticket-api` та scopes `ticket.client`/`ticket.manager`/`ticket.admin`. Для токенів клієнтського Auth використовуйте `TICKET_AUTHENTICATION_MODE=auth-context` з перевірками Auth і Corporate Access.

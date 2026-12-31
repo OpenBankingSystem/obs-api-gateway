@@ -211,6 +211,13 @@ class ClientGatewayIntegrationTest {
         client.delete().uri("/api/v1/stored-cards").exchange().expectStatus().isNotFound();
         client.method(org.springframework.http.HttpMethod.DELETE).uri("/api/v1/stored-cards/token")
                 .bodyValue("ignored").exchange().expectStatus().isEqualTo(413);
+        Integer chunkedStatus = HttpClient.create()
+                .request(io.netty.handler.codec.http.HttpMethod.DELETE)
+                .uri("http://127.0.0.1:" + port + "/api/v1/stored-cards/token")
+                .send(Flux.just(Unpooled.wrappedBuffer(new byte[3]), Unpooled.wrappedBuffer(new byte[3])))
+                .responseSingle((response, bytes) -> bytes.thenReturn(response.status().code()))
+                .block(Duration.ofSeconds(5));
+        assertThat(chunkedStatus).isEqualTo(413);
         assertThat(UPSTREAM.requests()).isEmpty();
         client.delete().uri("/api/v1/stored-cards/token").exchange().expectStatus().isOk();
         assertThat(UPSTREAM.lastRequest().method()).isEqualTo("DELETE");

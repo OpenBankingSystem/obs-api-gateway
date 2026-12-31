@@ -41,6 +41,7 @@ public class GatewayErrorHandler implements ErrorWebExceptionHandler {
             case NOT_FOUND -> "NOT_FOUND";
             case METHOD_NOT_ALLOWED -> "METHOD_NOT_ALLOWED";
             case BAD_REQUEST -> "BAD_REQUEST";
+            case TOO_MANY_REQUESTS -> "RATE_LIMITED";
             default -> "GATEWAY_ERROR";
         };
         String requestId = (String) exchange.getAttributes().computeIfAbsent(EdgeRequestFilter.REQUEST_ID,

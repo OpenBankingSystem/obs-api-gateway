@@ -62,6 +62,17 @@ management:
 gateway:
   audience: ${GATEWAY_AUDIENCE:client}
   max-request-size: ${GATEWAY_MAX_REQUEST_SIZE:12MB}
+  # Proxies directly in front of this gateway, comma-separated IPs or CIDRs. Each must append its peer to X-Forwarded-For.
+  # Empty: the socket peer is the client.
+  trusted-proxy-cidrs: ${GATEWAY_TRUSTED_PROXY_CIDRS:}
+  # Requests per minute from one client address (an IPv6 /64 counts as one), for each instance of the gateway.
+  rate-limits:
+    general: ${GATEWAY_RATE_LIMIT_GENERAL:1200}
+    # Everything reachable without a session: sign-in, codes and account opening.
+    sign-in: ${GATEWAY_RATE_LIMIT_SIGN_IN:300}
+    # Servers of shops, which send the requests of many buyers from one address.
+    merchant: ${GATEWAY_RATE_LIMIT_MERCHANT:6000}
+    max-clients: ${GATEWAY_RATE_LIMIT_MAX_CLIENTS:100000}
   cors:
     allowed-origins: ${GATEWAY_ALLOWED_ORIGINS:}
   upstreams:

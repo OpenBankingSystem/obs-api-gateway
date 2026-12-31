@@ -13,8 +13,10 @@ import ua.obs.gateway.domain.model.UpstreamOrigin;
 @Validated
 @ConfigurationProperties("gateway")
 public record GatewayProperties(@NotNull GatewayAudience audience, @NotNull DataSize maxRequestSize,
-                                @NotNull Cors cors, @NotNull Map<String, URI> upstreams) {
+                                @NotNull Cors cors, @NotNull Map<String, URI> upstreams,
+                                List<String> trustedProxyCidrs, @NotNull RateLimits rateLimits) {
     public GatewayProperties {
+        trustedProxyCidrs = trustedProxyCidrs == null ? List.of() : List.copyOf(trustedProxyCidrs);
         if (maxRequestSize != null && (maxRequestSize.toBytes() <= 0 || maxRequestSize.toBytes() > Integer.MAX_VALUE)) {
             throw new IllegalArgumentException("gateway.max-request-size must be between 1B and 2GB");
         }
@@ -30,6 +32,15 @@ public record GatewayProperties(@NotNull GatewayAudience audience, @NotNull Data
         } catch (IllegalArgumentException | NullPointerException invalidOrigin) {
             throw new IllegalArgumentException("gateway.upstreams." + name + " must be an HTTP(S) origin without credentials",
                     invalidOrigin);
+        }
+    }
+
+    /** Requests per minute from one client address, for each gateway instance. */
+    public record RateLimits(int general, int signIn, int merchant, int maxClients) {
+        public RateLimits {
+            if (general < 1 || signIn < 1 || merchant < 1 || maxClients < 1_000) {
+                throw new IllegalArgumentException("gateway.rate-limits must be positive and track at least 1000 clients");
+            }
         }
     }
 

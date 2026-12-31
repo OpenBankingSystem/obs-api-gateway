@@ -1,6 +1,5 @@
 package ua.obs.gateway.web.filter;
 
-import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.Locale;
 import java.util.Set;
@@ -17,16 +16,25 @@ import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Mono;
+import ua.obs.gateway.web.network.ClientAddressResolver;
+import ua.obs.gateway.web.network.InvalidClientIpException;
 
-/** The socket peer is the only trusted source of client address at this edge. */
+/** The client address comes from the socket peer, or from a configured proxy in front of this edge. */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 10)
 public class EdgeRequestFilter implements WebFilter {
     public static final String PUBLIC_JWKS = EdgeRequestFilter.class.getName() + ".publicJwks";
     public static final String REQUEST_ID = "X-Request-Id";
+    public static final String CLIENT_ADDRESS = EdgeRequestFilter.class.getName() + ".clientAddress";
+    private static final String FORWARDED_FOR = "X-Forwarded-For";
     private static final Set<String> UNTRUSTED_HEADERS = Set.of("forwarded", "x-real-ip",
             "x-user-id", "x-profile-id", "x-entity-id", "x-client-id", "x-roles", "x-permissions",
             "x-authenticated-user", "x-forwarded-client-cert", "x-ssl-client-cert", "x-client-cert");
+    private final ClientAddressResolver addresses;
+
+    public EdgeRequestFilter(ClientAddressResolver addresses) {
+        this.addresses = addresses;
+    }
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
@@ -55,6 +63,13 @@ public class EdgeRequestFilter implements WebFilter {
         if (request.getMethod() == HttpMethod.TRACE || "CONNECT".equals(request.getMethod().name())) {
             return Mono.error(new ResponseStatusException(HttpStatus.METHOD_NOT_ALLOWED));
         }
+        String clientAddress;
+        try {
+            clientAddress = addresses.resolve(request.getRemoteAddress(), request.getHeaders().getOrEmpty(FORWARDED_FOR));
+        } catch (InvalidClientIpException invalid) {
+            return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST));
+        }
+        exchange.getAttributes().put(CLIENT_ADDRESS, clientAddress);
         ServerHttpRequest sanitized = request.mutate().headers(headers -> {
             for (String name : new ArrayList<>(headers.headerNames())) {
                 String lower = name.toLowerCase(Locale.ROOT);
@@ -63,10 +78,7 @@ public class EdgeRequestFilter implements WebFilter {
                 }
             }
             headers.set(REQUEST_ID, requestId);
-            InetSocketAddress remote = request.getRemoteAddress();
-            if (remote != null && remote.getAddress() != null) {
-                headers.set("X-Forwarded-For", remote.getAddress().getHostAddress());
-            }
+            headers.set(FORWARDED_FOR, clientAddress);
             headers.set("X-Forwarded-Proto", request.getSslInfo() == null ? "http" : "https");
         }).build();
         return chain.filter(exchange.mutate().request(sanitized).build());
